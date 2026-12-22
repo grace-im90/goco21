@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>슬라이드쇼 디스플레이</title>
+<title>셀렉상회 · 송출 화면</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif; }
@@ -107,6 +107,13 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
 #no-image.show { display: flex; }
 #no-image .icon { font-size: 80px; margin-bottom: 20px; }
 #no-image p { font-size: 18px; text-align: center; line-height: 1.8; }
+
+#stage.paused .marquee-track { animation-play-state:paused }
+#stage.without-media .ov-box:not(.edit-active){visibility:hidden}
+.ov-box.edit-active{touch-action:none}
+#no-image .icon{display:none}
+#no-image p{font-size:clamp(14px,2vw,23px);color:#96a3b4}
+#fs-btn:focus-visible{opacity:1}
 </style>
 </head>
 <body>
@@ -117,12 +124,12 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
 
   <!-- 레이어 A (앞) -->
   <div class="slide" id="slide-a">
-    <img class="slide-img" id="img-a" src="" alt="">
+    <img class="slide-img" id="img-a" alt="">
     <video class="slide-vid" id="vid-a" muted playsinline></video>
   </div>
   <!-- 레이어 B (뒤) -->
   <div class="slide" id="slide-b">
-    <img class="slide-img" id="img-b" src="" alt="">
+    <img class="slide-img" id="img-b" alt="">
     <video class="slide-vid" id="vid-b" muted playsinline></video>
   </div>
 
@@ -152,17 +159,23 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
     <div class="edit-handle mt"></div><div class="edit-handle mb"></div>
   </div>
 
-  <button id="fs-btn" onclick="toggleFullscreen()">⛶</button>
+  <button id="fs-btn" aria-label="전체 화면" onclick="toggleFullscreen()">⛶</button>
   <div id="no-image" class="show">
     <div class="icon">🖼</div>
-    <p>관리자 패널에서<br>이미지 또는 동영상을 추가해 주세요</p>
+    <p>송출 화면 연결 중…</p>
   </div>
 </div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script src="slideshow-list.js?v=20261223"></script>
+<script src="slideshow-player.js?v=20261223"></script>
 <script>
 // ── Firebase ───────────────────────────────────────
+if (!window.firebase?.database) {
+  document.querySelector('#no-image p').textContent='송출 서버에 연결할 수 없습니다. 잠시 후 다시 연결합니다.';
+  setTimeout(()=>location.reload(),30000);
+} else {
 firebase.initializeApp({
   apiKey: "AIzaSyCyiK0cunm9T11sLc2E0trgE-q1RxomhV8",
   authDomain: "grace-aea60.firebaseapp.com",
@@ -184,223 +197,15 @@ function isFontAvailable(n) {
   ctx.font = `72px '${n}',monospace`; return ctx.measureText(t).width !== dw;
 }
 
-// ── 상태 ──────────────────────────────────────────
-let items = [], settings = { interval: 5, transition: 'fade', transitionSpeed: 800 };
-let curIdx = 0, timer = null, busy = false, playing = true, overlayData = {};
-let mainAnims = [], subAnims = [];
-let editMode = false, selectedBox = null;
-
-const noImage = document.getElementById('no-image');
-
-// 두 슬라이드 레이어
-const bgLayerA = document.getElementById('bg-a-layer');
-const bgLayerB = document.getElementById('bg-b-layer');
-let bgFront = bgLayerA, bgBack = bgLayerB;
-
-function crossfadeBg(url) {
-  if (!url) return;
-  bgBack.style.backgroundImage = `url("${url}")`;
-  bgBack.style.transition = 'none';
-  bgBack.style.opacity = '0';
-  requestAnimationFrame(() => {
-    bgBack.style.transition = 'opacity 1.2s ease';
-    bgBack.style.opacity = '1';
-    bgFront.style.transition = 'opacity 1.2s ease';
-    bgFront.style.opacity = '0';
-    setTimeout(() => { [bgFront, bgBack] = [bgBack, bgFront]; }, 1300);
-  });
-}
-const layerA = {
-  slide: document.getElementById('slide-a'),
-  img: document.getElementById('img-a'),
-  vid: document.getElementById('vid-a'),
-};
-const layerB = {
-  slide: document.getElementById('slide-b'),
-  img: document.getElementById('img-b'),
-  vid: document.getElementById('vid-b'),
-};
-
-// A가 앞(front), B가 뒤(back)
-layerA.slide.style.cssText = 'position:absolute;inset:0;z-index:2;opacity:1;';
-layerB.slide.style.cssText = 'position:absolute;inset:0;z-index:1;opacity:0;';
-
-let front = layerA, back = layerB;
-
-// ── 레이어 로드 ───────────────────────────────────
-function loadLayer(layer, item, onReady) {
-  if (!item) return;
-  const isVid = item.isVideo && !item.isYoutube;
-
-  if (isVid) {
-    layer.img.style.display = 'none'; layer.img.src = '';
-    layer.vid.style.display = 'block';
-    layer.vid.src = item.url; layer.vid.load();
-    bgFront.style.backgroundImage = 'none'; bgBack.style.backgroundImage = 'none';
-    if (onReady) onReady();
-  } else {
-    layer.vid.pause(); layer.vid.src = ''; layer.vid.style.display = 'none';
-    const preload = new Image();
-    preload.onload = () => {
-      layer.img.src = item.url;
-      layer.img.style.display = 'block';
-      // 배경 블러는 독립 레이어에 업데이트 (전환 완료 후)
-      if (onReady) onReady();
-    };
-    preload.onerror = () => {
-      layer.img.src = item.url;
-      layer.img.style.display = 'block';
-      if (onReady) onReady();
-    };
-    preload.src = item.url;
-  }
-}
-
-// ── 즉시 표시 ─────────────────────────────────────
-function showImmediate(idx) {
-  curIdx = clampIdx(idx);
-  const item = items[curIdx];
-  loadLayer(front, item, () => {
-    front.slide.style.transition = 'none';
-    front.slide.style.opacity = '1';
-    front.slide.style.zIndex = '2';
-    back.slide.style.transition = 'none';
-    back.slide.style.opacity = '0';
-    back.slide.style.zIndex = '1';
-    if (item && !item.isVideo) crossfadeBg(item.url);
-    noImage.className = '';
-  });
-}
-
-// ── 전환 ──────────────────────────────────────────
-function transition(nextIdx) {
-  if (busy || !items.length) return;
-  busy = true;
-  curIdx = clampIdx(nextIdx);
-  front.vid.pause(); front.vid.onended = null;
-
-  const t = settings.transition || 'fade';
-  const spd = Math.max(400, settings.transitionSpeed || 800);
-  const item = items[curIdx];
-
-  // 뒤 레이어에 다음 슬라이드 미리 로드
-  back.slide.style.transition = 'none';
-  back.slide.style.opacity = '0';
-  back.slide.style.zIndex = '3'; // 전환 시 앞으로
-
-  loadLayer(back, item, () => {
-    // 로드 완료 후 전환 시작
-    requestAnimationFrame(() => {
-      if (t === 'slide') {
-        // 슬라이드: back이 오른쪽에서 들어옴
-        back.slide.style.transition = 'none';
-        back.slide.style.transform = 'translateX(100%)';
-        back.slide.style.opacity = '1';
-        requestAnimationFrame(() => {
-          back.slide.style.transition = `transform ${spd}ms cubic-bezier(.4,0,.2,1)`;
-          front.slide.style.transition = `transform ${spd}ms cubic-bezier(.4,0,.2,1)`;
-          back.slide.style.transform = 'translateX(0)';
-          front.slide.style.transform = 'translateX(-100%)';
-        });
-      } else {
-        // 페이드: back이 서서히 나타남
-        back.slide.style.opacity = '0';
-        back.slide.style.zIndex = '3';
-        front.slide.style.zIndex = '2';
-        requestAnimationFrame(() => {
-          back.slide.style.transition = `opacity ${spd}ms ease`;
-          back.slide.style.opacity = '1';
-        });
-      }
-
-      setTimeout(() => {
-        // 전환 완료 - 레이어 교체
-        [front, back] = [back, front];
-        // 새 front 정리
-        front.slide.style.transition = 'none';
-        front.slide.style.transform = '';
-        front.slide.style.opacity = '1';
-        front.slide.style.zIndex = '2';
-        // 새 back 정리
-        back.slide.style.transition = 'none';
-        back.slide.style.transform = '';
-        back.slide.style.opacity = '0';
-        back.slide.style.zIndex = '1';
-        // 배경 블러 업데이트 (전환 완료 후 조용히)
-        const currentItem = items[curIdx];
-        if (currentItem && !currentItem.isVideo) {
-          crossfadeBg(currentItem.url);
-        }
-        busy = false;
-        scheduleNext();
-      }, spd + 50);
-    });
-  });
-}
-
-// ── 스케줄 ────────────────────────────────────────
-function isVideoItem(item) { return item && item.isVideo; }
-function clampIdx(idx) { if (!items.length) return 0; return ((idx % items.length) + items.length) % items.length; }
-
-function scheduleNext() {
-  stopTimer();
-  const item = items[curIdx]; if (!item || !playing) return;
-  if (isVideoItem(item)) {
-    const vid = front.vid;
-    vid.currentTime = 0; vid.onended = null;
-    vid.play().catch(() => {});
-    vid.onended = () => { if (playing) transition(curIdx + 1); };
-  } else {
-    if (items.length > 1) timer = setTimeout(() => { if (playing) transition(curIdx + 1); }, settings.interval * 1000);
-  }
-}
-
-function stopTimer() {
-  clearTimeout(timer); timer = null;
-  front.vid.onended = null; back.vid.onended = null;
-}
-
-// ── Firebase 리스너 ────────────────────────────────
-db.ref('slideshow/state').on('value', snap => {
-  const data = snap.val(); if (!data) return;
-  if (data.settings) settings = data.settings;
-  if (data.overlay) renderOverlay(data.overlay);
-  if (data.layouts) {
-    for (const k in data.layouts) { if (layouts[k]) layouts[k] = { ...layouts[k], ...data.layouts[k] }; }
-    applyAllLayouts();
-  }
-  if (typeof data.isPlaying === 'boolean') playing = data.isPlaying;
-  if (data.images) {
-    const arr = Object.values(data.images);
-    const wasEmpty = items.length === 0;
-    items = arr;
-    if (!items.length) { noImage.className = 'show'; return; }
-    noImage.className = '';
-    if (wasEmpty && playing) { showImmediate(0); scheduleNext(); }
-  }
-});
-
-db.ref('slideshow/control').on('value', snap => {
-  const ctrl = snap.val(); if (!ctrl) return;
-  if (ctrl.action === 'play') {
-    playing = true;
-    [...mainAnims, ...subAnims].forEach(a => { try { if(a && a.el) a.el.style.animationPlayState='running'; else if(a) a.play && a.play(); } catch(e) {} });
-    if (items.length > 0) scheduleNext();
-  } else if (ctrl.action === 'stop') {
-    playing = false; stopTimer(); front.vid.pause();
-    [...mainAnims, ...subAnims].forEach(a => { try { if(a && a.el) a.el.style.animationPlayState='paused'; else if(a) a.pause && a.pause(); } catch(e) {} });
-  } else if (ctrl.action === 'show' && typeof ctrl.idx === 'number') {
-    stopTimer(); transition(ctrl.idx);
-  }
-});
+let overlayData={}, mainAnims=[], subAnims=[];
+let editMode=false, selectedBox=null, overlayKey, layoutKey;
 
 db.ref('slideshow/editMode').on('value', snap => {
   editMode = !!snap.val();
   document.querySelectorAll('.ov-box').forEach(b => {
     b.classList.toggle('edit-active', editMode);
     if (editMode && !b.classList.contains('on')) { b.style.display = 'block'; b.style.opacity = '0.25'; }
-    else if (!editMode && !b.classList.contains('on')) { b.style.display = 'none'; b.style.opacity = ''; }
-    else b.style.opacity = '';
+    else { b.style.display = ''; b.style.opacity = ''; }
   });
   if (!editMode && selectedBox) { selectedBox.classList.remove('selected'); selectedBox = null; }
 });
@@ -484,21 +289,25 @@ document.addEventListener('pointerdown', e => {
   const onUp = () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
+    document.removeEventListener('pointercancel', onUp);
     db.ref('slideshow/state/layouts/' + key).set(layouts[key]);
   };
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
+  document.addEventListener('pointercancel', onUp);
   e.preventDefault();
 });
 
 // ── 전체화면 ──────────────────────────────────────
-function toggleFullscreen() {
+async function toggleFullscreen() {
+  try {
   if (document.fullscreenElement || document.webkitFullscreenElement) {
-    (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
   } else {
     const el = document.documentElement;
-    (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    await (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
   }
+  } catch { document.getElementById('fs-btn').title='이 브라우저는 전체 화면을 지원하지 않습니다.'; }
 }
 document.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F') toggleFullscreen(); });
 
@@ -532,7 +341,7 @@ function renderOverlay(ov) {
   if (editMode) {
     document.querySelectorAll('.ov-box').forEach(b => {
       if (!b.classList.contains('on')) { b.style.display = 'block'; b.style.opacity = '0.25'; }
-      else b.style.opacity = '';
+      else {b.style.display=''; b.style.opacity = '';}
     });
   }
   applyAllLayouts();
@@ -542,12 +351,14 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
   const ff = fontFamily || DEFAULT_FONT;
   if (Array.isArray(prevAnim)) prevAnim.forEach(a => { try { a && a.cancel(); } catch(e) {} });
   else if (prevAnim) { try { prevAnim.cancel(); } catch(e) {} }
-  outerEl.innerHTML = ''; outerEl.style.cssText = '';
+  const gen = outerEl._mGen = (outerEl._mGen || 0) + 1;
+  outerEl.replaceChildren(); outerEl.style.cssText = '';
   if (!text) { animRef([]); return; }
   const L = layouts[boxKey], hasFixedH = L && L.height && L.height > 0;
   if (!marquee) {
     const span = document.createElement('span'); span.className = 'text-static'; span.textContent = text;
-    span.style.cssText = `font-size:${size}px;text-align:${align};color:${color};font-weight:${weight};font-family:${ff};line-height:1.25;display:block;padding:0 28px;white-space:pre-wrap;word-break:break-word;`;
+    span.style.fontSize=size+'px'; span.style.textAlign=align; span.style.color=color;
+    span.style.fontWeight=weight; span.style.fontFamily=ff; span.style.lineHeight='1.25';span.style.width='100%';
     outerEl.appendChild(span);
     if (hasFixedH) outerEl.style.cssText = 'width:100%;display:flex;align-items:center;';
     animRef([]);
@@ -555,11 +366,12 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
     const lineH = hasFixedH ? '100%' : Math.ceil(size * 1.6) + 'px';
     outerEl.style.cssText = `position:relative;height:${lineH};overflow:hidden;`;
     const ruler = document.createElement('span');
-    ruler.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:${size}px;font-weight:${weight};font-family:${ff};line-height:1;`;
+    ruler.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;line-height:1';
+    ruler.style.fontSize=size+'px'; ruler.style.fontWeight=weight; ruler.style.fontFamily=ff;
     ruler.textContent = text; outerEl.appendChild(ruler);
-    const gen = outerEl._mGen = (outerEl._mGen || 0) + 1;
+
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (outerEl._mGen !== gen) return;
+      if (outerEl._mGen !== gen || !ruler.isConnected) return;
       const cW = outerEl.offsetWidth, tW = ruler.offsetWidth, tH = ruler.offsetHeight;
       outerEl.removeChild(ruler);
       if (!cW || !tW) { animRef([]); return; }
@@ -576,7 +388,9 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
 
       for (let i = 0; i < copies; i++) {
         const s = document.createElement('span');
-        s.style.cssText = `display:inline-block;flex-shrink:0;padding-right:${gap}px;font-size:${size}px;color:${color};font-weight:${weight};font-family:${ff};white-space:nowrap;line-height:1;`;
+        s.style.cssText='display:inline-block;flex-shrink:0;white-space:nowrap;line-height:1';
+        s.style.paddingRight=gap+'px'; s.style.fontSize=size+'px'; s.style.color=color;
+        s.style.fontWeight=weight; s.style.fontFamily=ff;
         s.textContent = text; track.appendChild(s);
       }
       outerEl.appendChild(track);
@@ -586,6 +400,27 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
 }
 
 applyAllLayouts();
+// Keep playback independent of overlay edits. A stale control action must not
+// override the saved playlist or unpause a reconnected display.
+db.ref('slideshow/state').on('value', snap => {
+  const state=snap.val()||{};
+  SlideshowPlayer.update(state);
+  const key=JSON.stringify(state.layouts||{}), ov=JSON.stringify(state.overlay||{});
+  if(key!==layoutKey) {
+    for (const k of Object.keys(layouts)) {
+      const saved=state.layouts?.[k];
+      if (saved) layouts[k]={...layouts[k],...saved};
+    }
+    applyAllLayouts();
+  }
+  if (ov!==overlayKey||key!==layoutKey) renderOverlay(state.overlay||{});
+  layoutKey=key;overlayKey=ov;
+},()=>{
+  document.querySelector('#no-image p').textContent='송출 목록에 연결할 수 없습니다.';
+});
+window.addEventListener('resize',()=>renderOverlay(overlayData));
+window.toggleFullscreen=toggleFullscreen;
+}
 </script>
 </body>
 </html>

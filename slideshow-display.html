@@ -6,7 +6,7 @@
 <title>셀렉상회 · 송출 화면</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif; }
+html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
 
 #stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #000; contain: layout style; }
 
@@ -63,8 +63,7 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
 .ov-box.edit-active { pointer-events: auto; cursor: move; }
 .ov-box.selected { outline: 2px solid rgba(124,106,247,0.9); outline-offset: 3px; overflow: visible; }
 .ov-box-inner { width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-.ov-box-inner.desc-inner { overflow-y: auto; }
-#ov-description { line-height: 1.8; white-space: pre-wrap; display: block; padding: 0 24px; width: 100%; }
+#ov-description { line-height: 1.35; width: 100%; }
 
 .edit-handle { position: absolute; width: 12px; height: 12px; background: #7c6af7; border: 2px solid #fff; border-radius: 3px; z-index: 61; display: none; pointer-events: auto; }
 .ov-box.selected .edit-handle { display: block; }
@@ -79,7 +78,10 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
 .edit-label { position: absolute; top: -22px; left: 4px; font-size: 10px; color: #7c6af7; font-weight: 700; pointer-events: none; display: none; white-space: nowrap; }
 .ov-box.selected .edit-label { display: block; }
 .marquee-outer { width: 100%; position: relative; }
-.text-static { display: block; padding: 0 28px; white-space: pre-wrap; word-break: break-word; }
+.text-static, #ov-description {
+  display: block; flex: none; padding: 0 min(2%,28px); white-space: pre-wrap;
+  word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance;
+}
 @keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(var(--marquee-dist)); } }
 .marquee-track {
   display: flex; white-space: nowrap;
@@ -89,7 +91,7 @@ html, body { width: 100%; height: 100%; background: #000; overflow: hidden; font
 }
 
 #fs-btn {
-  position: absolute; top: 14px; right: 14px; z-index: 200;
+  position: absolute; top: 14px; right: 14px; z-index: 9100;
   width: 44px; height: 44px;
   background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
   border-radius: 10px; color: rgba(255,255,255,0.85); font-size: 20px;
@@ -217,25 +219,50 @@ const layouts = {
   desc: { top: 86,  left: 1.5, width: 97, height: 0 },
 };
 
-function applyLayout(key) {
-  const box = document.querySelector(`.ov-box[data-key="${key}"]`), L = layouts[key];
-  if (!box || !L) return;
-  box.style.top = L.top + '%'; box.style.left = L.left + '%';
-  box.style.width = L.width + '%'; box.style.right = 'auto';
-  if (L.height && L.height > 0) { box.style.height = L.height + '%'; box.style.padding = '0'; }
-  else { box.style.height = 'auto'; box.style.padding = key === 'desc' ? '16px 0' : key === 'main' ? '18px 0' : '14px 0'; }
-}
-function applyAllLayouts() { applyLayout('main'); applyLayout('sub'); applyLayout('desc'); autoFitText(); }
-function autoFitText() {
-  ['main','sub'].forEach(key => {
-    const L = layouts[key]; if (!L || !L.height || L.height <= 0) return;
-    const box = document.querySelector(`.ov-box[data-key="${key}"]`); if (!box) return;
-    const o = box.querySelector('.marquee-outer'); if (o) o.style.height = '100%';
-  });
-  const dL = layouts.desc;
-  if (dL && dL.height && dL.height > 0) {
-    const di = document.querySelector('#ov-desc-wrap .ov-box-inner'); if (di) di.style.overflowY = 'auto';
+// Keep the saved percentage anchors. Only shrink the rendered text and box
+// if they would cross a lower caption or the bottom of this particular screen.
+const stageEl = document.getElementById('stage');
+const overlayBoxes = [...document.querySelectorAll('.ov-box')];
+function applyLayout(box) {
+  const key=box.dataset.key, L=layouts[key];
+  let bottom=100;
+  for (const next of overlayBoxes) {
+    if (!next.classList.contains('on')) continue;
+    const N=layouts[next.dataset.key];
+    if (N.top > L.top && N.left < L.left+L.width && L.left < N.left+N.width) {
+      bottom=Math.min(bottom, N.top - Math.min(0.8,(N.top-L.top)*0.1));
+    }
   }
+  const maxH=Math.max(1,Math.floor((bottom-L.top)*stageEl.clientHeight/100));
+  const fixed=L.height>0;
+  const height=fixed ? Math.min(maxH,Math.round(L.height*stageEl.clientHeight/100)) : maxH;
+  const padding=fixed ? 0 : Math.min(key==='main'?18:14,Math.floor(height/10));
+  Object.assign(box.style, {
+    top:L.top+'%',left:L.left+'%',width:Math.min(L.width,100-L.left)+'%',
+    height:fixed?height+'px':'auto',maxHeight:maxH+'px',padding:padding+'px 0'
+  });
+  return Math.max(1,height-2*padding-2);
+}
+function applyAllLayouts() {
+  const available=overlayBoxes.map(applyLayout);
+  overlayBoxes.forEach((box,i)=>{
+    if (!box.classList.contains('on') || !box.clientWidth) return;
+    const text=box.querySelector('.text-static, #ov-description');
+    if (!text) return;
+    const ceiling=Math.max(1,Math.min(512,Number(text.dataset.size)||16)), maxHeight=available[i];
+    function fits(size) {
+      text.style.fontSize=size+'px';
+      return text.getBoundingClientRect().height<=maxHeight && text.scrollWidth<=text.clientWidth+1;
+    }
+    if (fits(ceiling)) return;
+    let lo=1,hi=ceiling;
+    while (hi-lo>1) {
+      const mid=Math.floor((hi+lo)/2);
+      if (fits(mid)) lo=mid;
+      else hi=mid;
+    }
+    text.style.fontSize=lo+'px';
+  });
 }
 function applyBoxStyles() {
   const boxes = { main: 'ov-top', sub: 'ov-sub-wrap', desc: 'ov-desc-wrap' };
@@ -259,8 +286,8 @@ document.addEventListener('pointerdown', e => {
   const stage = document.getElementById('stage');
   const sW = stage.offsetWidth, sH = stage.offsetHeight, key = box.dataset.key;
   if (!key || !layouts[key]) return;
-  const sL = { ...layouts[key] };
-  if (!sL.height || sL.height <= 0) sL.height = (box.offsetHeight / sH) * 100;
+  const sL = { ...layouts[key], height:(box.offsetHeight / sH) * 100 };
+  let moved=false, pendingFrame=0;
   const sX = e.clientX, sY = e.clientY;
   let type = 'move';
   if (handle) {
@@ -273,8 +300,10 @@ document.addEventListener('pointerdown', e => {
   const clamp = (v, mn, mx) => Math.max(mn, Math.min(mx, v));
   const onMove = ev => {
     const dx = (ev.clientX - sX) / sW * 100, dy = (ev.clientY - sY) / sH * 100, L = layouts[key];
+    if (!moved && Math.abs(ev.clientX-sX)+Math.abs(ev.clientY-sY)<3) return;
+    moved=true;
     switch(type) {
-      case 'move': L.top = clamp(sL.top+dy,0,95); L.left = clamp(sL.left+dx,0,100-L.width); break;
+      case 'move': L.top = clamp(sL.top+dy,0,100-sL.height); L.left = clamp(sL.left+dx,0,100-L.width); break;
       case 'br': L.width = clamp(sL.width+dx,10,100-L.left); L.height = clamp(sL.height+dy,2,100-L.top); break;
       case 'bl': { const nW = clamp(sL.width-dx,10,sL.left+sL.width); L.left = sL.left+sL.width-nW; L.width = nW; L.height = clamp(sL.height+dy,2,100-L.top); break; }
       case 'tr': { L.width = clamp(sL.width+dx,10,100-L.left); const nH = clamp(sL.height-dy,2,sL.top+sL.height); L.top = sL.top+sL.height-nH; L.height = nH; break; }
@@ -284,12 +313,15 @@ document.addEventListener('pointerdown', e => {
       case 'mt': { const nH = clamp(sL.height-dy,2,sL.top+sL.height); L.top = sL.top+sL.height-nH; L.height = nH; break; }
       case 'mb': L.height = clamp(sL.height+dy,2,100-L.top); break;
     }
-    applyLayout(key);
+    if (!pendingFrame) pendingFrame=requestAnimationFrame(()=>{pendingFrame=0; applyAllLayouts();});
   };
   const onUp = () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onUp);
+    if (!moved) return;
+    if (pendingFrame) cancelAnimationFrame(pendingFrame);
+    renderOverlay(overlayData);
     db.ref('slideshow/state/layouts/' + key).set(layouts[key]);
   };
   document.addEventListener('pointermove', onMove);
@@ -317,20 +349,21 @@ function renderOverlay(ov) {
   const boxOn = ov.boxOn !== false;
 
   const mainOn = boxOn && ov.mainTitleOn !== false && ov.mainTitle;
+  const subOn = boxOn && ov.subTitleOn !== false && ov.subTitle;
+  const descOn = boxOn && ov.descOn !== false && ov.description;
   document.getElementById('ov-top').classList.toggle('on', !!mainOn);
+  document.getElementById('ov-sub-wrap').classList.toggle('on', !!subOn);
+  document.getElementById('ov-desc-wrap').classList.toggle('on', !!descOn);
   const mainFC = isFontAvailable(ov.mainTitleFont||'system') ? fontToCSS(ov.mainTitleFont) : DEFAULT_FONT;
   renderTextSection({ outerEl: document.getElementById('main-outer'), text: mainOn ? ov.mainTitle : '', size: ov.mainTitleSize||42, align: ov.mainTitleAlign||'left', color: ov.mainTitleColor||'#ffffff', weight: ov.mainTitleWeight||'900', fontFamily: mainFC, marquee: mainOn && ov.mainTitleMarquee, speed: ov.marqueeSpeed||60, animRef: a => { mainAnims = a; }, prevAnim: mainAnims, boxKey: 'main' });
 
-  const subOn = boxOn && ov.subTitleOn !== false && ov.subTitle;
-  document.getElementById('ov-sub-wrap').classList.toggle('on', !!subOn);
   const subFC = isFontAvailable(ov.subTitleFont||'system') ? fontToCSS(ov.subTitleFont) : DEFAULT_FONT;
   renderTextSection({ outerEl: document.getElementById('sub-outer'), text: subOn ? ov.subTitle : '', size: ov.subTitleSize||26, align: ov.subTitleAlign||'left', color: ov.subTitleColor||'#e0e0e0', weight: ov.subTitleWeight||'700', fontFamily: subFC, marquee: subOn && ov.subTitleMarquee, speed: ov.marqueeSpeed||60, animRef: a => { subAnims = a; }, prevAnim: subAnims, boxKey: 'sub' });
 
-  const descOn = boxOn && ov.descOn !== false && ov.description;
-  document.getElementById('ov-desc-wrap').classList.toggle('on', !!descOn);
   const descEl = document.getElementById('ov-description');
   descEl.textContent = ov.description || '';
-  descEl.style.fontSize = (ov.descSize||16) + 'px';
+  descEl.dataset.size = ov.descSize||16;
+  descEl.style.fontSize = descEl.dataset.size + 'px';
   descEl.style.textAlign = ov.descAlign || 'left';
   descEl.style.color = ov.descColor || '#aaaaaa';
   descEl.style.fontWeight = ov.descWeight || '400';
@@ -357,16 +390,18 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
   const L = layouts[boxKey], hasFixedH = L && L.height && L.height > 0;
   if (!marquee) {
     const span = document.createElement('span'); span.className = 'text-static'; span.textContent = text;
-    span.style.fontSize=size+'px'; span.style.textAlign=align; span.style.color=color;
+    span.dataset.size=size; span.style.fontSize=size+'px'; span.style.textAlign=align; span.style.color=color;
     span.style.fontWeight=weight; span.style.fontFamily=ff; span.style.lineHeight='1.25';span.style.width='100%';
     outerEl.appendChild(span);
     if (hasFixedH) outerEl.style.cssText = 'width:100%;display:flex;align-items:center;';
     animRef([]);
   } else {
-    const lineH = hasFixedH ? '100%' : Math.ceil(size * 1.6) + 'px';
-    outerEl.style.cssText = `position:relative;height:${lineH};overflow:hidden;`;
+    const limit=applyLayout(outerEl.closest('.ov-box'));
+    size=Math.max(1,Math.min(size,Math.floor(limit/1.25)));
+    const lineH = Math.min(limit,Math.ceil(size * 1.6));
+    outerEl.style.cssText = `position:relative;height:${lineH}px;overflow:hidden;`;
     const ruler = document.createElement('span');
-    ruler.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;line-height:1';
+    ruler.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;line-height:1.25';
     ruler.style.fontSize=size+'px'; ruler.style.fontWeight=weight; ruler.style.fontFamily=ff;
     ruler.textContent = text; outerEl.appendChild(ruler);
 
@@ -388,7 +423,7 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
 
       for (let i = 0; i < copies; i++) {
         const s = document.createElement('span');
-        s.style.cssText='display:inline-block;flex-shrink:0;white-space:nowrap;line-height:1';
+        s.style.cssText='display:inline-block;flex-shrink:0;white-space:nowrap;line-height:1.25';
         s.style.paddingRight=gap+'px'; s.style.fontSize=size+'px'; s.style.color=color;
         s.style.fontWeight=weight; s.style.fontFamily=ff;
         s.textContent = text; track.appendChild(s);
@@ -399,7 +434,6 @@ function renderTextSection({ outerEl, text, size, align, color, weight, fontFami
   }
 }
 
-applyAllLayouts();
 // Keep playback independent of overlay edits. A stale control action must not
 // override the saved playlist or unpause a reconnected display.
 db.ref('slideshow/state').on('value', snap => {
@@ -411,7 +445,6 @@ db.ref('slideshow/state').on('value', snap => {
       const saved=state.layouts?.[k];
       if (saved) layouts[k]={...layouts[k],...saved};
     }
-    applyAllLayouts();
   }
   if (ov!==overlayKey||key!==layoutKey) renderOverlay(state.overlay||{});
   layoutKey=key;overlayKey=ov;

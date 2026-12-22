@@ -18,6 +18,9 @@ const icons = {
   up:'m5 15 7-7 7 7',down:'m5 9 7 7 7-7',play:'M6 4l13 8-13 8Z',
   zoom:'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',
   grab:'M8 5h.5M15.5 5h.5M8 12h.5m7 0h.5M8 19h.5m7 0h.5',
+  refresh:'M20 11a8 8 0 0 0-14-4L4 9m0-5v5h5M4 13a8 8 0 0 0 14 4l2-2m0 5v-5h-5',
+  compact:'M3 3h18v18H3ZM9 3v18M15 3v18M3 9h18M3 15h18',
+  large:'M3 3h18v18H3ZM12 3v18M3 12h18',
   check:'M4 12l5 5L20 6'
 };
 function el(tag,cls,text) {
@@ -44,6 +47,24 @@ function button(cls,title,action,symbol) {
 }
 document.querySelectorAll('[data-icon]').forEach(n=>n.append(icon(n.dataset.icon)));
 document.querySelectorAll('[data-close]').forEach(n=>n.onclick=()=>n.closest('dialog').close());
+const prefsKey='select.slides.compact';
+function setDensity(compact) {
+  $('grid').classList.toggle('compact',compact);
+  $('density').setAttribute('aria-pressed',String(compact));
+  $('density').replaceChildren(icon(compact?'large':'compact'));
+}
+let savedDensity=false;
+try { savedDensity=localStorage.getItem(prefsKey)==='yes'; } catch {}
+setDensity(savedDensity);
+$('density').onclick=()=>{
+  const compact=!$('grid').classList.contains('compact');
+  setDensity(compact);
+  try { localStorage.setItem(prefsKey,compact?'yes':'no'); } catch {}
+};
+document.querySelectorAll('#caption-tabs button').forEach(b=>b.onclick=()=>{
+  for (const tab of $('caption-tabs').children) tab.setAttribute('aria-pressed',String(tab===b));
+  document.querySelectorAll('.caption-block').forEach(sec=>sec.classList.toggle('chosen',sec.dataset.section===b.dataset.caption));
+});
 function toast(message) {
   clearTimeout(toastTimer);
   $('toast').textContent=message; $('toast').hidden=false;
@@ -133,7 +154,8 @@ function renderCards() {
     $('empty-hint').textContent=files.length?'검색어나 필터를 변경해 보세요.':'파일 추가를 눌러 이미지나 동영상을 올려 주세요.';
   }
   document.body.classList.toggle('danger-mode',removing);
-  $('guide').textContent=removing?'보관함에서 삭제할 파일을 고르세요. 재생에서만 빼려면 취소 후 선택을 해제하세요.':'누른 순서대로 재생됩니다. 초록 점은 현재 송출 목록에 포함된 파일입니다.';
+  if (removing) $('guide').textContent='삭제할 파일을 고르세요. 재생에서만 빼려면 취소 후 선택을 해제하세요.';
+  else $('guide').replaceChildren('선택한 순서대로 재생됩니다.',el('span','live-key','송출 목록에 포함'));
   $('all').textContent=filtered?'결과 선택':'전체 선택';
   $('all').disabled=busy||!visible.size;
   $('none').textContent=filtered?'결과 해제':'전체 해제';
@@ -171,6 +193,9 @@ function reorder(from,to,focus) {
   }
 }
 function renderQueue() {
+  $('mobile-count').textContent=$('q-count').textContent=draft.length;
+  // On phones the closed sheet only needs the count, not a second set of thumbnails.
+  if (innerWidth<=900 && !$('playlist').classList.contains('expanded')) return;
   const key=JSON.stringify([draft,busy,removing]);
   if (queueKey===key) return;
   queueKey=key;
@@ -192,7 +217,6 @@ function renderQueue() {
   });
   $('queue').replaceChildren(fragment);$('queue').scrollTop=lastScroll;
   $('q-empty').hidden=!!draft.length;
-  $('mobile-count').textContent=$('q-count').textContent=draft.length;
 }
 function renderStatus() {
   const changed=!SlideList.equal(active,draft), on=active.length>0 && isPlaying;
@@ -210,16 +234,29 @@ function renderStatus() {
   $('upload').disabled=!canWrite()||uploading||removing;
   $('manage').disabled=busy||(!removing&&(!files.length||uploading||!canWrite()));
   $('delete').disabled=!canWrite()||!marked.size;
-  $('load-preset').disabled=busy||removing||!ready||uploading;
+  $('quick-presets').disabled=$('load-preset').disabled=busy||removing||!ready||uploading;
   $('options').disabled=!ready||!connected||busy;
+  $('refresh-display').disabled=$('refresh-minutes').disabled=!canWrite()||refreshSaving;
   $('solo').disabled=!canWrite()||!fileMap.has(previewId)||uploading;
   $('preview-add').disabled=busy||!fileMap.has(previewId);
   $('length').textContent='이미지당 '+$('interval').value+'초';
 }
 function render() { renderCards();renderQueue();renderStatus(); }
 function expandQueue(yes) {
+  const wasOpen=$('playlist').classList.contains('expanded');
   $('playlist').classList.toggle('expanded',yes);
+  if (yes || innerWidth>900) renderQueue();
   $('toggle-queue').setAttribute('aria-expanded',String(yes));$('scrim').hidden=!yes;
+  for (const n of document.querySelectorAll('header.topbar,main')) n.inert=yes;
+  if (yes) {
+    $('playlist').setAttribute('role','dialog');
+    $('playlist').setAttribute('aria-modal','true');
+    $('hide-queue').focus({preventScroll:true});
+  } else {
+    $('playlist').removeAttribute('role');
+    $('playlist').removeAttribute('aria-modal');
+    if (wasOpen && innerWidth<=900) $('toggle-queue').focus({preventScroll:true});
+  }
 }
 function openPreview(id) {
   const file=fileMap.get(id);
@@ -240,16 +277,23 @@ $('solo').onclick=()=>{const id=previewId;$('preview').close();play([id]);};
 $('all').onclick=()=>selectVisible(true);
 $('none').onclick=()=>selectVisible(false);
 $('filter').onchange=$('search').oninput=renderCards;
+$('search').onkeydown=e=>{if(e.key==='Enter')e.target.blur();};
 $('reset').onclick=()=>setDraft(active);
 $('toggle-queue').onclick=()=>expandQueue(!$('playlist').classList.contains('expanded'));
-$('hide-queue').onclick=$('scrim').onclick=()=>expandQueue(false);
+$('sheet-grip').onclick=$('hide-queue').onclick=$('scrim').onclick=()=>expandQueue(false);
+let downY;
+$('sheet-grip').onpointerdown=e=>{
+  downY=e.clientY;
+  e.currentTarget.setPointerCapture(e.pointerId);
+};
+$('sheet-grip').onpointerup=e=>{if(e.clientY-downY>32) expandQueue(false);};
 document.addEventListener('keydown',e=>{
   if (e.key==='Escape'&&!document.querySelector('dialog[open]')) expandQueue(false);
 });
 window.addEventListener('resize',()=>{if(innerWidth>900)expandQueue(false);});
 window.addEventListener('load',()=>{
   if (!window.Sortable) return;
-  new Sortable($('queue'),{handle:'.grip',animation:140,onEnd:e=>{
+  new Sortable($('queue'),{handle:'.grip',animation:140,delay:100,delayOnTouchOnly:true,touchStartThreshold:5,onEnd:e=>{
     queueKey=null;reorder(e.oldIndex,e.newIndex);renderQueue();
   }});
 });
@@ -342,7 +386,7 @@ function renderPresets() {
   }
   if (!list.childElementCount) list.append(el('p','empty','저장한 목록이 없습니다. 파일을 선택하고 목록 저장을 눌러 주세요.'));
 }
-$('load-preset').onclick=()=>{renderPresets();$('saved').showModal();};
+$('quick-presets').onclick=$('load-preset').onclick=()=>{renderPresets();$('saved').showModal();};
 $('save-preset').onclick=async()=>{
   const ids=draft.slice();
   const name=prompt('목록 이름을 입력하세요. 예) 평소 매장, 크리스마스 행사')?.trim();
@@ -401,7 +445,11 @@ document.addEventListener('drop',e=>{
   e.preventDefault();$('drop').hidden=true;
   if(!document.querySelector('dialog[open]'))uploadFiles(e.dataTransfer.files);
 });
-$('options').onclick=()=>$('settings').showModal();
+$('options').onclick=()=>{
+  $('refresh-note').textContent='연결된 모든 송출 화면에 적용됩니다.';
+  $('settings').showModal();
+  $('settings').scrollTop=0;
+};
 $('open').onclick=()=>{
   if(displayWin&&!displayWin.closed){displayWin.focus();return;}
   displayWin=window.open(displayURL,'slideshow-display','width=1080,height=1920');
@@ -417,6 +465,30 @@ $('copy').onclick=async()=>{
 };
 $('display-url').textContent=$('display-url').href=displayURL;
 $('end-edit').onclick=toggleEditMode;
+let refreshSaving=false, savedMinutes=360;
+async function updateRefresh(manual) {
+  const note=$('refresh-note');
+  if (!canWrite()||refreshSaving) return;
+  const minutes=Number($('refresh-minutes').value);
+  if (manual && !confirm('연결된 모든 송출 화면을 지금 새로고침할까요? 현재 재생 목록은 유지됩니다.')) return;
+  const previous=savedMinutes;
+  refreshSaving=true;
+  renderStatus();
+  note.textContent=manual?'새로고침을 요청하고 있어요.':'간격을 저장하고 있어요.';
+  try {
+    await STATE_REF.child('settings').update(manual?{refreshId:randomKey()}:{refreshMinutes:minutes});
+    if (!manual) savedMinutes=minutes;
+    note.textContent=manual?'연결된 송출 화면에 새로고침을 요청했어요.':'모든 송출 화면에 적용할 간격을 저장했어요.';
+  } catch {
+    if (!manual) $('refresh-minutes').value=String(savedMinutes=previous);
+    note.textContent='요청이 실패했어요. 연결과 편집 권한을 확인해 주세요.';
+  } finally {
+    refreshSaving=false;
+    renderStatus();
+  }
+}
+$('refresh-minutes').onchange=()=>updateRefresh(false);
+$('refresh-display').onclick=()=>updateRefresh(true);
 function saveOption(path,data){
   STATE_REF.child(path).update(data).catch(()=>alert('설정을 저장하지 못했습니다. 연결과 편집 권한을 확인해 주세요.'));
 }
@@ -563,6 +635,9 @@ function pushSettings() {
 }
 
 function applySettings(d) {
+  const minutes=Number(d.refreshMinutes);
+  savedMinutes=[0,30,60,180,360,720].includes(minutes)?minutes:360;
+  $('refresh-minutes').value=String(savedMinutes);
   document.getElementById('interval').value=d.interval||5;
   document.getElementById('interval-val').textContent=(d.interval||5)+'초';
   if (d.transition) document.getElementById('transition').value=d.transition;
@@ -633,6 +708,7 @@ function marqSpeedSync(v){document.getElementById('marquee-speed-val').textConte
 function switchTab(tab){
   document.querySelectorAll('.tab-btn').forEach((b,i)=>b.classList.toggle('active',['settings','overlay'][i]===tab));
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+tab));
+  $('settings').scrollTop=0;
 }
 
 

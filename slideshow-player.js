@@ -19,7 +19,7 @@ const SlideshowPlayer = (() => {
   function clear(layer) {
     const {frame,image,video,bg}=layer;
     image.onload=image.onerror=video.onloadeddata=video.oncanplay=video.onended=null;
-    video.onerror=video.onplaying=video.onwaiting=video.onstalled=null;
+    video.onerror=video.onplaying=video.onwaiting=video.onstalled=video.onloadedmetadata=null;
     video.pause();
     if(video.hasAttribute('src')) {video.removeAttribute('src');video.load();}
     image.removeAttribute('src');
@@ -56,7 +56,7 @@ const SlideshowPlayer = (() => {
     index=(at+1)%list.length;
     if(running)nextTimer=setTimeout(()=>load(index,exhausted?0:failed+1),exhausted?12000:400);
   }
-  function load(at,failed=0) {
+  function load(at,failed=0,resumeTime=0) {
     if(!list.length)return;
     const token=++generation;
     clearTimers();clear(back);loading=true;
@@ -87,6 +87,7 @@ const SlideshowPlayer = (() => {
           v.onplaying=()=>clearTimeout(stallTimer);
         }
         schedule();
+        window.dispatchEvent(new Event('slide-ready'));
       };
       message('');
       if(!file.isVideo)layer.bg.style.backgroundImage='url('+JSON.stringify(url)+')';
@@ -111,6 +112,10 @@ const SlideshowPlayer = (() => {
     if(file.isVideo) {
       const video=layer.video;
       video.loop=false;video.muted=true;video.playsInline=true;video.preload='auto';
+      if (resumeTime>0) video.onloadedmetadata=()=>{
+        if (generation!==token || !(video.duration>resumeTime)) return;
+        try {video.currentTime=resumeTime;} catch { /* Unseekable source */ }
+      };
       video.onloadeddata=video.oncanplay=show;video.onerror=bad;
       video.style.display='block';video.src=url;video.load();
     }else{
@@ -120,7 +125,10 @@ const SlideshowPlayer = (() => {
       img.onload=show;img.onerror=bad;img.style.display='block';img.src=url;
     }
   }
-  function update(state) {
+  function snapshot() {
+    return current ? {signature,index,time:current.isVideo?front.video.currentTime:0} : null;
+  }
+  function update(state,resume) {
     const next=SlideList.active(state);
     const id=JSON.stringify([state.playlist?.run || 'legacy',next.map(f=>[f.id,f.url,!!f.isVideo])]);
     const before=running, oldInterval=settings.interval, opts=state.settings||{};
@@ -133,11 +141,16 @@ const SlideshowPlayer = (() => {
     get('stage').classList.toggle('paused',!running);
     if (signature!==id) {
       signature=id;reset();list=next;
-      if (!list.length){message('재생할 파일을 기다리고 있습니다.');return;}
-      message('');load(0);
+      if (!list.length){
+        message('재생할 파일을 기다리고 있습니다.');
+        window.dispatchEvent(new Event('slide-ready'));
+        return;
+      }
+      const restore=resume?.signature===id && list[resume.index];
+      message('');load(restore?resume.index:0,0,restore?resume.time:0);
     } else if (!running && before) {
       clearTimeout(nextTimer);clearTimeout(stallTimer);front.video.pause();
     } else if (running && (!before || (oldInterval!==settings.interval && !current?.isVideo)))schedule();
   }
-  return {update};
+  return {update,snapshot};
 })();

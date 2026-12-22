@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>셀렉상회 · 슬라이드쇼 관리</title>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
-<link rel="stylesheet" href="slideshow-admin.css?v=20261223">
+<link rel="stylesheet" href="slideshow-admin.css?v=20261223.2">
 </head>
 <body>
 <header class="topbar">
@@ -26,23 +26,29 @@
   <main>
     <div class="row heading">
       <h2>보관함 <span class="count" id="media-count">0</span></h2>
-      <button class="primary" id="upload" disabled><span data-icon="plus"></span>파일 추가</button>
+      <div class="row shortcuts">
+        <button class="line-btn mobile" id="quick-presets" disabled><span data-icon="folder"></span>불러오기</button>
+        <button class="primary" id="upload" disabled><span data-icon="plus"></span>파일 추가</button>
+      </div>
     </div>
     <p class="helper" id="guide">사진을 눌러 재생 목록에 추가하세요.</p>
     <input type="file" id="file-input" hidden multiple accept="image/*,video/*,.mkv,.m4v">
     <div id="upload-progress" hidden><span id="progress-msg"></span><progress max="100" value="0"></progress></div>
+    <div class="library-tools">
     <div class="row filter">
-      <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="파일명 검색" aria-label="파일명 검색"></label>
+      <label class="search"><span data-icon="search"></span><input type="search" id="search" placeholder="파일명 검색" aria-label="파일명 검색" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <select id="filter" aria-label="보관함 필터">
         <option value="all">전체 파일</option><option value="selected">선택한 파일</option>
         <option value="live">송출 목록</option><option value="image">이미지</option><option value="video">동영상</option>
       </select>
+      <button class="line-btn mobile" id="density" aria-label="작은 썸네일 보기" aria-pressed="false" title="썸네일 크기 변경"></button>
     </div>
     <div class="row actions">
       <button id="all" class="plain" disabled>전체 선택</button>
       <button id="none" class="plain" disabled>선택 해제</button>
       <button id="manage" class="plain end" disabled><span data-icon="trash"></span>파일 삭제</button>
       <button id="delete" class="danger small" hidden disabled>삭제</button>
+    </div>
     </div>
     <p id="alert" role="alert" hidden></p>
     <div id="grid" class="grid"></div>
@@ -51,6 +57,7 @@
   <button class="scrim" id="scrim" hidden aria-label="목록 닫기"></button>
   <aside id="playlist" aria-label="재생 순서">
     <div class="queue-panel" id="queue-panel">
+      <button class="mobile" id="sheet-grip" aria-label="목록 아래로 접기"></button>
       <div class="row heading">
         <h2>재생 목록 <span id="q-count" class="count">0</span></h2>
         <button class="plain" id="reset">송출 목록 복원</button>
@@ -116,9 +123,23 @@
         </div>
       </div>
 
+      <section class="ov-sec refresh-settings">
+        <label for="refresh-minutes" class="section-label">송출 화면 자동 새로고침</label>
+        <p class="helper">선택 재생과 문구 변경은 바로 반영돼요. 새 버전은 1분마다 확인합니다.</p>
+        <select id="refresh-minutes" aria-label="정기 새로고침 간격">
+          <option value="0">새 버전이 있을 때만</option>
+          <option value="30">30분마다</option>
+          <option value="60">1시간마다</option>
+          <option value="180">3시간마다</option>
+          <option value="360" selected>6시간마다 (기본)</option>
+          <option value="720">12시간마다</option>
+        </select>
+        <button class="line-btn" id="refresh-display"><span data-icon="refresh"></span>지금 송출 화면 새로고침</button>
+        <p class="helper" id="refresh-note" role="status">연결된 모든 송출 화면에 적용됩니다.</p>
+      </section>
       <div class="ov-sec">
         <strong>매장 화면 연결</strong>
-        <p class="helper">모니터에서 아래 주소를 열어 주세요. 이전 버전이 열려 있다면 한 번 새로고침해 주세요.</p>
+        <p class="helper">매장 모니터에서 아래 주소를 열어 주세요. 자동 새로고침을 처음 적용할 때는 기존 화면을 한 번 새로고침해 주세요.</p>
         <a target="_blank" id="display-url" rel="noopener"></a>
         <div class="row library-actions">
           <button class="line-btn" id="copy">주소 복사</button>
@@ -134,7 +155,12 @@
 
       <button class="line-btn" id="btn-edit-mode" onclick="toggleEditMode()">문구 배치 편집</button>
       <p class="helper" id="edit-hint" hidden>송출 화면에서 문구를 끌어 옮기거나 크기를 조절한 뒤 편집을 종료해 주세요.</p>
-      <div class="ov-sec">
+      <div id="caption-tabs" class="mobile" role="group" aria-label="편집할 문구">
+        <button data-caption="main" aria-pressed="true">메인 제목</button>
+        <button data-caption="sub" aria-pressed="false">보조 제목</button>
+        <button data-caption="desc" aria-pressed="false">설명</button>
+      </div>
+      <div class="ov-sec caption-block chosen" data-section="main">
         <div class="ov-head">
           <span class="ov-title">메인 타이틀</span>
           <label class="toggle"><input type="checkbox" id="ov-main-on" onchange="pushOverlay()" checked><span class="toggle-track"></span></label>
@@ -186,7 +212,7 @@
         </div>
       </div>
 
-      <div class="ov-sec">
+      <div class="ov-sec caption-block" data-section="sub">
         <div class="ov-head">
           <span class="ov-title">서브 타이틀</span>
           <label class="toggle"><input type="checkbox" id="ov-sub-on" onchange="pushOverlay()" checked><span class="toggle-track"></span></label>
@@ -238,7 +264,7 @@
         </div>
       </div>
 
-      <div class="ov-sec">
+      <div class="ov-sec caption-block" data-section="desc">
         <div class="ov-head">
           <span class="ov-title">설명</span>
           <label class="toggle"><input type="checkbox" id="ov-desc-on" onchange="pushOverlay()" checked><span class="toggle-track"></span></label>
@@ -321,6 +347,6 @@ const CLOUDINARY_PRESET = 'nmhttl5r';
 
 </script>
 <script src="slideshow-list.js?v=20261223"></script>
-<script src="slideshow-admin.js?v=20261223"></script>
+<script src="slideshow-admin.js?v=20261223.2"></script>
 </body>
 </html>
